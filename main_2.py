@@ -42,9 +42,9 @@ class GroundCalibration:
     homography: np.ndarray = field(
         default_factory=lambda: np.array(
             [
-                [1.38382102e-05, 0.000345778475, 1.08880963],
-                [-0.00153570693, 3.85623778e-05, 0.442112946],
-                [2.11989362e-05, 0.00410399309, 1.0],
+                [-7.24861308e-05, -0.00119357349, -0.51761665],
+                [0.00214817507, 1.77915251e-05, -0.728182917],
+                [-0.00015077691, -0.00835774126, 1.0],
             ],
             dtype=np.float64,
         )
@@ -54,8 +54,8 @@ class GroundCalibration:
     camera_matrix: np.ndarray = field(
         default_factory=lambda: np.array(
             [
-                [512.492640, 0.0, 287.186733],
-                [0.0, 687.516488, 284.552142],
+                [346.030263, 0.0, 331.061111],
+                [0.0, 349.935107, 217.970511],
                 [0.0, 0.0, 1.0],
             ],
             dtype=np.float64,
@@ -65,7 +65,7 @@ class GroundCalibration:
     # Hệ số méo ống kính (k1, k2, p1, p2, k3)
     dist_coeffs: np.ndarray = field(
         default_factory=lambda: np.array(
-            [-0.35453198, 0.18076870, -0.00151746, 0.00140839, -0.06370173],
+            [-0.35874899, 0.14194399, 0.00100560, 0.00060548, -0.02648558],
             dtype=np.float64,
         )
     )

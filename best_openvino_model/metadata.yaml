@@ -1,0 +1,26 @@
+description: Ultralytics best model trained on /content/nhan_dien_vat_the-1/data.yaml
+author: Ultralytics
+date: '2026-12-12T15:43:19.176620+07:00'
+version: 8.4.117
+license: AGPL-3.0 License (https://ultralytics.com/license)
+docs: https://docs.ultralytics.com
+stride: 32
+task: detect
+head: Detect
+batch: 1
+imgsz:
+- 416
+- 416
+names:
+  0: nguoi_di_bo
+  1: o_to
+  2: xe_may
+args:
+  data: null
+  batch: 1
+  fraction: 1.0
+  quantize: null
+  dynamic: false
+  nms: false
+channels: 3
+end2end: false

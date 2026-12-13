@@ -1,10 +1,10 @@
 """
 MAIN MASTER - HUST Robotics 2026
 Tích hợp 4 luồng xử lý: YOLO, LDWS, Lane Change Planner, Vehicle Dynamics.
-Bao gồm TCP Server giao tiếp chuẩn C++ (gửi lệnh #vcb, xem CMD_PREFIX) xuống xe (Jetson).
+Bao gồm TCP Server giao tiếp chuẩn C++ (gửi lệnh @vcb, xem CMD_PREFIX) xuống xe (Jetson).
 
 Xe gửi HAI luồng ảnh JPEG, mỗi luồng một cổng UDP:
-  - Camera bird's-eye, cổng 7000 (--lane-port), 640x480: LDWS (giữ làn) + planner (chuyển làn).
+  - Camera bird's-eye, cổng 7000 (--lane-port), 640x480: LDWS (giữ làn) + planner (chuyển làn).python -m pip install openvino
   - Camera nhìn đường, cổng 7001 (--road-port), 640x360: YOLO đo khoảng cách vật cản.
 Nhận được cả hai kiểu xe (FrameReceiver tự nhận ra):
   - Jetson (braincar, ThreadUdpServer): mỗi ảnh cắt thành nhiều gói 1300 B, đầu mỗi gói 8 byte >IHH
@@ -12,7 +12,7 @@ Nhận được cả hai kiểu xe (FrameReceiver tự nhận ra):
   - Pi 5 (pi5/pi_bridge.py): mỗi gói một ảnh JPEG, ảnh cam bám làn CHƯA khử méo -> chạy với --lane-raw.
 
 Ba vòng lặp chạy song song (cùng ý tưởng với wheel_pedal_bridge.py: lệnh lái không bao giờ phải chờ việc nặng):
-  - Vòng điều khiển 50 Hz (thread riêng): bàn đạp / vô lăng MỚI NHẤT -> RawVehicleController -> gửi #vcb qua TCP.
+  - Vòng điều khiển 50 Hz (thread riêng): bàn đạp / vô lăng MỚI NHẤT -> RawVehicleController -> gửi @vcb qua TCP.
     Không chờ ảnh: YOLO / LDWS chậm hay mất camera thì lệnh lái vẫn đi đều 50 lần mỗi giây.
   - Vòng YOLO (thread riêng): ảnh camera nhìn đường MỚI NHẤT -> khoảng cách vật cản.
   - Vòng làn (thread chính, vì cv2.imshow phải ở thread chính): ảnh bird's-eye MỚI NHẤT -> LDWS, planner (dùng khoảng
@@ -58,14 +58,14 @@ from main_4 import (
 )
 
 LANE_FRAME_SIZE = (640, 480)   # camera bird's-eye: cỡ của GroundCalibration
-ROAD_FRAME_SIZE = (640, 360)   # camera nhìn đường: 16:9, ObstacleDetector tự đưa về 1280x720
+ROAD_FRAME_SIZE = (640, 360)   # camera nhìn đường: 16:9, ObstacleDetector dùng trực tiếp 640x360
 VISION_TIMEOUT_S = 0.5         # kết quả ảnh cũ hơn mức này -> coi như mất camera đó
 NO_OBSTACLE_M = 2.5            # khoảng cách đưa planner khi không thấy vật cản (như bản cũ)
 MAX_CONTROL_DT_S = 0.1         # chặn bước tích phân nếu thread điều khiển bị trễ bất thường
 STATUS_PERIOD_S = 0.5          # in trạng thái tối đa 2 lần/giây (print liên tục làm chậm, xem wheel_pedal_bridge.py)
 NO_PEDALS = (0, 0.0, 0.0, 100.0, False)   # không mở được Serial: như PedalSerialReader khi mất kết nối (phanh 100 %)
-# Ký tự đầu lệnh TCP gửi xe: "#vcb:...;;". braincar trên Jetson nhận cả '#' lẫn '@' (bản threadTcpClient.cpp đã sửa);
-# bản braincar cũ và pi_bridge (Pi 5) chỉ nhận '@' -> đổi lại "@" nếu chạy với chúng.
+# Ký tự đầu lệnh TCP gửi xe: "@vcb:...;;", theo chuẩn braincar của An ('@' = tin gửi vào Jetson, '#' = lệnh Jetson
+# gửi xuống Nucleo). Bản braincar của An và pi_bridge (Pi 5) chỉ nhận '@'; bản Lane-Keeping nhận cả hai.
 CMD_PREFIX = "#"
 
 
@@ -119,7 +119,7 @@ class JetsonSender:
         if not self.client:
             return
 
-        # 2. Đóng gói lệnh theo chuẩn C++ (braincar ThreadTcpClient): #vcb:<speed>;<steer>;<dir>;;\r\n
+        # 2. Đóng gói lệnh theo chuẩn C++ (braincar ThreadTcpClient): @vcb:<speed>;<steer>;<dir>;;\r\n
         msg = f"{CMD_PREFIX}vcb:{out.speedCmd:.3f};{out.steerCmd:.3f};{out.driveDirCmd};;\r\n"
 
         # 3. Gửi lệnh đi
@@ -131,7 +131,7 @@ class JetsonSender:
             self.client = None
 
     def send_stop(self):
-        """Lệnh dừng (tốc độ 0, lái thẳng, số N), cùng định dạng #vcb, gửi khi tắt chương trình."""
+        """Lệnh dừng (tốc độ 0, lái thẳng, số N), cùng định dạng @vcb, gửi khi tắt chương trình."""
         self.send(Output())
 
     def close(self):
@@ -203,7 +203,7 @@ class FrameReceiver:
     chỉ giữ ảnh hoàn chỉnh mới nhất (giống wheel_pedal_bridge.py chỉ giữ dòng Serial cuối).
     """
 
-    WAIT_S = 0.1
+    WAIT_S = 0.015
 
     def __init__(self, port, frame_size, name=""):
         self.frame_size = frame_size
@@ -554,7 +554,7 @@ def main():
     parser.add_argument("--serial-port", default="COM7", help="Cong Serial noi Arduino (ban dap, vo lang)")
     parser.add_argument("--lane-port", type=int, default=7000, help="Port UDP anh camera bird's-eye (giu/chuyen lan)")
     parser.add_argument("--road-port", type=int, default=7001, help="Port UDP anh camera nhin duong (YOLO)")
-    parser.add_argument("--tcp-port", type=int, default=6000, help="Port TCP cho xe ket noi de nhan lenh #vcb")
+    parser.add_argument("--tcp-port", type=int, default=6000, help="Port TCP cho xe ket noi de nhan lenh @vcb")
     parser.add_argument("--target-speed", type=float, default=0.3, help="Toc do muc tieu m/s (cho planner)")
     parser.add_argument("--lane-raw", action="store_true",
                         help="Anh cam lan CHUA khu meo (xe chay pi5/pi_bridge.py). Mac dinh: Jetson da khu meo")
@@ -587,7 +587,7 @@ def main():
     shown_yolo = None
     try:
         while not master.stop_event.is_set():
-            frame, t_recv = lane_rx.latest()   # chờ tối đa 0.1 s, nên ảnh YOLO vẫn được vẽ khi mất camera làn
+            frame, t_recv = lane_rx.latest()   # đã giảm xuống 15 ms để không làm giật khung hình YOLO
             if frame is not None:
                 _, _, views = master.lane_step(frame, t_recv, draw=show)
                 if show:

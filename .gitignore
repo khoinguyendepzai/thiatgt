@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+
+# IDE
+.idea/
+.vscode/
+
+# Model lớn: GitHub chặn file > 100 MB. auto_label.py gọi YOLO("yolov8x.pt"), ultralytics tự tải lại khi thiếu.
+yolov8x.pt
+
+# Dữ liệu chụp để train YOLO: để trên Drive, không đưa lên git
+dataset_raw/
+dataset_auto_labeled/
+dataset_yolo*/
+
+# Video, tài liệu, ảnh tạm, log
+*.mp4
+*.avi
+*.docx
+*.zip
+Code_Generated_Image*.png
+kernel.errors.txt

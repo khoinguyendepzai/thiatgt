@@ -34,16 +34,19 @@ STEER_MAX = 20.0
 ENCODER_MIN = -360
 ENCODER_MAX = 360
 
-VEHICLE_MASS_KG = 4.0
-MAX_DRIVE_FORCE_N = 4.0
-MAX_BRAKE_FORCE_N = 3.0
+VEHICLE_MASS_KG = 1.8
+# Luc keo / phanh da chinh lai cho xe 1.8 kg (truoc day 4.0 N la luc tinh cho xe 4 kg -> gia toc gap ~2.2 lan).
+# Xe dung PID toc do, can ~2 s de dat van toc mong muon -> lenh tang toc khong nen nhanh hon kha nang bam cua PID.
+MAX_DRIVE_FORCE_N = 1.8           # ga 100%: ~1.0 m/s^2, 0 -> 1.17 m/s (90%) trong ~1.7 s
+MAX_REVERSE_DRIVE_FORCE_N = 1.2   # lui 100%: ~0.67 m/s^2 (lui nhe nhang hon chay tien)
+MAX_BRAKE_FORCE_N = 3.0           # phanh 100%: ~1.7-2.2 m/s^2, dung tu 1.3 m/s sau ~0.66 s (lenh)
 ROLLING_RESISTANCE_COEFF = 0.02
-AIR_DRAG_COEFF = 0.8
+AIR_DRAG_COEFF = 0.4              # 0.8 -> 0.4: nha ga giam toc ~0.57 m/s^2 thay vi ~0.95 m/s^2
 GRAVITY = 9.81
 
 MAX_FORWARD_SPEED = 1.3   # m/s
 MAX_REVERSE_SPEED = 0.8   # m/s
-SPEED_DEADZONE = 0.15
+SPEED_DEADZONE = 0.05     # chi cho doi chieu tien/lui khi toc do <= nguong nay (truoc 0.15 -> giat khi doi chieu)
 
 DT_SEC = 0.02             # chu ky dieu khien 50 Hz (giong dtSec_ trong C++)
 
@@ -55,14 +58,28 @@ CAMERA_LOST = -2
 
 # (khoang cach bat dau giam toc, khoang cach dung lai) don vi m
 LIMIT_PROFILE = {
-    "nguoi_di_bo": (4.0, 0.5),
-    "xe_may": (3.0, 0.2),
-    "o_to": (3.0, 0.2),
+    "nguoi_di_bo": (3.0, 0.8),
+    "xe_may": (2.5, 0.8),   # 0.2 -> 0.4: voi tre PID, 0.2 m qua sat (mo phong: xe may di nguoc chieu thi va cham)
+    "o_to": (2.5, 0.8),
 }
 
 # Toc do tang lai toc do toi da khi vat the roi khung hinh (m/s moi giay).
 # 0.2 -> mat ~6.5 s de tu 0 len lai 1.3 m/s.
 SPEED_LIMIT_RECOVER_RATE = 0.2
+
+# Mat nhan dien vat can ngan hon thoi gian nay (s) thi CHUA tang gioi han lai (chong chop nhan dien).
+RECOVER_HOLD_SEC = 1.0
+
+# Gia toc phanh tu dong toi da cua LENH toc do (m/s^2) khi toc do dang lon hon gioi han.
+# Lenh giam dan thay vi nhay buoc trong 1 chu ky (truoc day toi 65 m/s^2) va khong rung ga <-> phanh.
+# De lon vi PID tren xe (~2 s) da lam muot: gia toc that cua xe chi ~1.8 m/s^2.
+# Neu PID cua ban phanh rat manh, giam xuong 3..5.
+AUTO_BRAKE_DECEL = 10.0
+
+# Hang so thoi gian tre cua PID toc do tren xe (s): xe dat ~95% van toc dat sau ~3*tau ~ 2 s -> tau ~ 0.67.
+# Dung de uoc luong toc do THAT cua xe va tru quang duong xe con troi (v_that * tau) khoi khoang cach camera,
+# de xe that dung dung tai d_stop. Neu do lai duoc thoi gian dap ung cua PID: PID_LAG_TAU_SEC = t_dat / 3.
+PID_LAG_TAU_SEC = 0.67
 
 
 def clampf(x, lo, hi):
@@ -117,24 +134,34 @@ class ObstacleSpeedLimiter:
       - d_stop < d < d_start  -> giam dan, cang gan cang cham
       - d <= d_stop           -> v_max = 0 (xe dung)
     Gia toc a duoc chon sao cho tai d_start dung bang MAX_FORWARD_SPEED:
-      nguoi di bo: a = 1.3^2 / (2*3.5) ~ 0.24 m/s^2
-      xe may/o to: a = 1.3^2 / (2*2.8) ~ 0.30 m/s^2
-    Ca hai deu nho hon kha nang phanh cua xe (3 N / 4 kg = 0.75 m/s^2) nen xe theo kip.
+      nguoi di bo: a = 1.3^2 / (2*(3.0-0.8)) ~
+      xe may:      a = 1.3^2 / (2*(2.5-0.8)) ~
+      o to:        a = 1.3^2 / (2*(2.5-0.8)) ~
+    Tat ca deu nho hon kha nang phanh cua xe (MAX_BRAKE_FORCE_N / VEHICLE_MASS_KG = 3 N / 1.8 kg ~ 1.67 m/s^2)
+    nen xe theo kip.
 
-    Khi het vat can (-1) hoac mat camera (-2): gioi han tang tu tu ve lai MAX_FORWARD_SPEED.
-    Khi gioi han moi thap hon gioi han hien tai: ap dung ngay (an toan uu tien).
+    Bu tre PID: khoang cach camera duoc tru di margin = v_uoc_luong * PID_LAG_TAU_SEC (quang duong xe that
+    con troi sau khi lenh ve 0), nen gioi han giam som hon va xe THAT dung dung tai d_stop.
+
+    Khi het vat can (-1) hoac mat camera (-2): giu gioi han them RECOVER_HOLD_SEC, sau do tang tu tu
+    ve lai MAX_FORWARD_SPEED.
+    Khi gioi han moi thap hon gioi han hien tai: ap dung ngay (an toan uu tien); bo dieu khien se phanh
+    ve gioi han voi toi da AUTO_BRAKE_DECEL.
     """
 
     def __init__(self):
         self.current_limit = MAX_FORWARD_SPEED
+        self.hold_timer = 0.0
 
     def reset(self):
         self.current_limit = MAX_FORWARD_SPEED
+        self.hold_timer = 0.0
 
     @staticmethod
-    def _limit_for(distance, d_start, d_stop):
+    def _limit_for(distance, d_start, d_stop, margin=0.0):
         if distance < 0:            # -1 hoac -2: khong gioi han
             return MAX_FORWARD_SPEED
+        distance = max(0.0, distance - margin)   # bu quang duong xe con troi do tre PID
         if distance <= d_stop:
             return 0.0
         if distance >= d_start:
@@ -142,12 +169,12 @@ class ObstacleSpeedLimiter:
         ratio = (distance - d_stop) / (d_start - d_stop)
         return MAX_FORWARD_SPEED * math.sqrt(ratio)
 
-    def target_limit(self, inp: Input):
+    def target_limit(self, inp: Input, margin=0.0):
         """Tra ve (gioi han muc tieu, ly do) - lay gia tri nho nhat trong cac vat the."""
         candidates = [
-            (self._limit_for(inp.distance_nguoi_di_bo, *LIMIT_PROFILE["nguoi_di_bo"]), "nguoi_di_bo"),
-            (self._limit_for(inp.distance_xe_may, *LIMIT_PROFILE["xe_may"]), "xe_may"),
-            (self._limit_for(inp.distance_o_to, *LIMIT_PROFILE["o_to"]), "o_to"),
+            (self._limit_for(inp.distance_nguoi_di_bo, *LIMIT_PROFILE["nguoi_di_bo"], margin), "nguoi_di_bo"),
+            (self._limit_for(inp.distance_xe_may, *LIMIT_PROFILE["xe_may"], margin), "xe_may"),
+            (self._limit_for(inp.distance_o_to, *LIMIT_PROFILE["o_to"], margin), "o_to"),
         ]
         limit, reason = min(candidates, key=lambda c: c[0])
         if limit >= MAX_FORWARD_SPEED:
@@ -155,12 +182,16 @@ class ObstacleSpeedLimiter:
             reason = "camera_lost" if all(d == CAMERA_LOST for d in all_d) else "none"
         return limit, reason
 
-    def update(self, inp: Input, dt=DT_SEC):
-        target, reason = self.target_limit(inp)
+    def update(self, inp: Input, dt=DT_SEC, margin=0.0):
+        target, reason = self.target_limit(inp, margin)
         if target < self.current_limit:
             self.current_limit = target                       # giam ngay
+            self.hold_timer = RECOVER_HOLD_SEC
         else:
-            self.current_limit = min(target, self.current_limit + SPEED_LIMIT_RECOVER_RATE * dt)
+            if target > self.current_limit and self.hold_timer > 0.0:
+                self.hold_timer -= dt                         # giu gioi han them (chong chop nhan dien)
+            else:
+                self.current_limit = min(target, self.current_limit + SPEED_LIMIT_RECOVER_RATE * dt)
             if self.current_limit < MAX_FORWARD_SPEED and reason in ("none", "camera_lost"):
                 reason = "recovering"
         return self.current_limit, reason
@@ -172,11 +203,13 @@ class ObstacleSpeedLimiter:
 class RawVehicleController:
     def __init__(self):
         self.speed = 0.0
+        self.v_est = 0.0     # uoc luong toc do THAT cua xe (PID tre bac 1, tau = PID_LAG_TAU_SEC)
         self.dt = DT_SEC
         self.limiter = ObstacleSpeedLimiter()
 
     def reset(self):
         self.speed = 0.0
+        self.v_est = 0.0
         self.limiter.reset()
 
     def update(self, inp: Input) -> Output:
@@ -206,39 +239,45 @@ class RawVehicleController:
 
         ga, lui, phanh = apply_pedal_interlock(ga, lui, phanh)
 
-        # Gioi han toc do theo vat can (camera dat phia truoc -> chi ap dung khi chay tien)
-        speed_limit, reason = self.limiter.update(inp, self.dt)
+        # Gioi han toc do theo vat can (camera dat phia truoc -> chi ap dung khi chay tien).
+        # margin = quang duong xe that con troi do tre PID (bu tre).
+        margin = self.v_est * PID_LAG_TAU_SEC if inp.driveDir == 1 else 0.0
+        speed_limit, reason = self.limiter.update(inp, self.dt, margin)
 
         if inp.driveDir == 1:
-            throttle = ga / 100.0
+            drive_force = MAX_DRIVE_FORCE_N * (ga / 100.0)
             max_speed = min(MAX_FORWARD_SPEED, speed_limit)
         elif inp.driveDir == -1:
-            throttle = lui / 100.0
+            drive_force = MAX_REVERSE_DRIVE_FORCE_N * (lui / 100.0)
             max_speed = MAX_REVERSE_SPEED
             reason = "reverse_no_limit"
         else:
-            throttle = 0.0
+            drive_force = 0.0
             max_speed = self.speed
 
-        drive_force = MAX_DRIVE_FORCE_N * throttle
         brake_force = MAX_BRAKE_FORCE_N * (phanh / 100.0)
 
-        # Phanh tu dong: neu xe dang nhanh hon gioi han -> bo ga, them luc phanh
-        if inp.driveDir == 1 and self.speed > max_speed:
-            drive_force = 0.0
-            brake_force = max(brake_force, MAX_BRAKE_FORCE_N)
-
+        # Can lan tac dung den khi xe dung han (truoc day tat duoi SPEED_DEADZONE -> xe bo mai ~30 s)
         rolling_force = 0.0
-        if self.speed > SPEED_DEADZONE:
+        if self.speed > 0.0:
             rolling_force = ROLLING_RESISTANCE_COEFF * VEHICLE_MASS_KG * GRAVITY
 
         air_drag_force = AIR_DRAG_COEFF * self.speed * self.speed
 
         total_force = drive_force - brake_force - rolling_force - air_drag_force
         acceleration = total_force / VEHICLE_MASS_KG
+        new_speed = self.speed + acceleration * self.dt      # theo ban dap cua nguoi lai
 
-        self.speed += acceleration * self.dt
-        self.speed = clampf(self.speed, 0.0, max_speed)   # dam bao cung khong vuot gioi han
+        if inp.driveDir == 1 and self.speed > max_speed:
+            # Phanh tu dong ve gioi han: giam toi da AUTO_BRAKE_DECEL, KHONG nhay buoc trong 1 chu ky va
+            # KHONG phanh xuong duoi gioi han (tranh rung ga <-> phanh). Phanh cua nguoi lai van co the manh hon.
+            new_speed = min(new_speed, max(self.speed - AUTO_BRAKE_DECEL * self.dt, max_speed))
+        else:
+            new_speed = min(new_speed, max_speed)             # khong vuot gioi han khi tang toc
+        self.speed = max(0.0, new_speed)
+
+        # Uoc luong toc do that cua xe (PID can ~2 s de bam lenh)
+        self.v_est += (self.speed - self.v_est) * self.dt / max(PID_LAG_TAU_SEC, self.dt)
 
         out.speedCmd = self.speed
         out.driveDirCmd = inp.driveDir
@@ -366,7 +405,7 @@ class DriveDirSelector:
       - dap ga  -> muon chay tien (1)
       - dap lui -> muon chay lui (-1)
       - khong dap gi -> giu huong cu (xe tu troi cham dan do ma sat)
-    Chi cho doi chieu khi xe gan nhu dung (speed <= SPEED_DEADZONE). Neu dang chay tien ma dap lui,
+    Chi cho doi chieu khi xe gan nhu dung (speed <= SPEED_DEADZONE = 0.05 m/s). Neu dang chay tien ma dap lui,
     xe giu huong tien voi ga = 0 cho den khi cham lai, sau do moi chuyen sang lui.
     """
 

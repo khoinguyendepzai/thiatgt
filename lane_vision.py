@@ -87,9 +87,9 @@ class LaneVision:
     """Xử lý ảnh -> LaneGeometry. calib: GroundCalibration, params: TrackAndVehicleParams (khai báo trong main.py)."""
 
     # Vùng mặt đường Bird's-Eye View (m, hệ tọa độ cầu sau) từ laneDetector.cpp
-    BEV_NEAR = 0.45
-    BEV_FAR = 1.05
-    BEV_HALF_WIDTH = 0.50
+    BEV_NEAR = 0.35
+    BEV_FAR = 1.1
+    BEV_HALF_WIDTH = 0.3
     BEV_DEPTH = BEV_FAR - BEV_NEAR  # 0.60 m
     BEV_WIDTH = 2.0 * BEV_HALF_WIDTH  # 1.00 m
 

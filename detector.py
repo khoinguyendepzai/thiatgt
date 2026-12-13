@@ -1,11 +1,11 @@
-"""Nạp các file .pt và chạy YOLO. Hỗ trợ cả hai cách:
+"""Nạp các file .pt (hoặc thư mục OpenVINO) và chạy YOLO song song. Hỗ trợ cả hai cách:
   * mỗi vật thể một file .pt (models/xe_may.pt, models/nguoi_di_bo.pt, ...);
   * một file .pt nhiều lớp dùng chung (điền cùng tên file cho nhiều vật thể, phân biệt bằng `names`).
-Mỗi file chỉ chạy MỘT lần mỗi frame dù dùng cho nhiều vật thể.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 
 from cau_hinh import ClassCfg
@@ -15,10 +15,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def find_model_file(model: str, base: str = HERE) -> str | None:
-    """Tìm file .pt: đúng đường dẫn trong cấu hình (models/...), không có thì tìm cùng tên ở thư mục dự án."""
+    """Tìm file .pt hoặc thư mục model (như OpenVINO): đúng đường dẫn cấu hình hoặc ở thư mục dự án."""
     path = os.path.normpath(model if os.path.isabs(model) else os.path.join(base, model))
     for p in (path, os.path.join(base, os.path.basename(model))):
-        if os.path.isfile(p):
+        if os.path.exists(p):
             return p
     return None
 
@@ -29,6 +29,7 @@ class MultiModelDetector:
         self.imgsz, self.nms_iou, self.device = imgsz, nms_iou, device or None
         self.groups: dict[str, tuple[object, list[ClassCfg]]] = {}
         self.status: dict[str, str] = {}
+
         for c in classes:
             if not c.real_height_m:
                 self.status[c.key] = "TẮT - chưa nhập real_height_m (chiều cao thật) trong cau_hinh.py"
@@ -38,7 +39,7 @@ class MultiModelDetector:
                 self.status[c.key] = f"TẮT - chưa có file {c.model} (chép file .pt vào thư mục models/)"
                 continue
             if path not in self.groups:
-                self.groups[path] = (YOLO(path), [])
+                self.groups[path] = (YOLO(path, task="detect"), [])
             model, cfgs = self.groups[path]
             available = set(model.names.values())
             missing = [n for n in c.names if n not in available]
@@ -55,26 +56,47 @@ class MultiModelDetector:
                 self.status[c.key] += (f"\n      [CANH BAO] file có {len(available)} lớp, đang coi TẤT CẢ là {c.key}"
                                        f" -> điền names=(\"<tên lớp>\",) cho {c.key} trong cau_hinh.py")
 
+        self.executor = ThreadPoolExecutor(max_workers=max(1, len(self.groups)))
+
     @property
     def active(self) -> list[str]:
         return [c.key for _, cfgs in self.groups.values() for c in cfgs]
 
+    def _infer_one(self, item: tuple[object, list[ClassCfg]], frame) -> list[Detection]:
+        model, cfgs = item
+        if not cfgs:
+            return []
+        res = model.predict(
+            frame,
+            conf=min(c.conf for c in cfgs),
+            iou=self.nms_iou,
+            imgsz=self.imgsz,
+            device=self.device,
+            verbose=False,
+        )[0]
+        if res.boxes is None or len(res.boxes) == 0:
+            return []
+        xyxy = res.boxes.xyxy.cpu().numpy()
+        confs = res.boxes.conf.cpu().numpy()
+        cls = res.boxes.cls.cpu().numpy().astype(int)
+        dets: list[Detection] = []
+        for box, conf, k in zip(xyxy, confs, cls):
+            label = model.names[int(k)]
+            for c in cfgs:
+                if (not c.names or label in c.names) and conf >= c.conf:
+                    dets.append(Detection(c.key, tuple(float(v) for v in box), float(conf), label))
+                    break
+        return dets
+
     def detect(self, frame) -> list[Detection]:
-        out: list[Detection] = []
-        for model, cfgs in self.groups.values():
-            if not cfgs:
-                continue
-            res = model.predict(frame, conf=min(c.conf for c in cfgs), iou=self.nms_iou, imgsz=self.imgsz,
-                                device=self.device, verbose=False)[0]
-            if res.boxes is None or len(res.boxes) == 0:
-                continue
-            xyxy = res.boxes.xyxy.cpu().numpy()
-            confs = res.boxes.conf.cpu().numpy()
-            cls = res.boxes.cls.cpu().numpy().astype(int)
-            for box, conf, k in zip(xyxy, confs, cls):
-                label = model.names[int(k)]
-                for c in cfgs:                       # lớp không thuộc vật thể nào trong cấu hình -> bỏ (vd. "cốc")
-                    if (not c.names or label in c.names) and conf >= c.conf:
-                        out.append(Detection(c.key, tuple(float(v) for v in box), float(conf), label))
-                        break
+        if len(self.groups) <= 1:
+            out: list[Detection] = []
+            for item in self.groups.values():
+                out.extend(self._infer_one(item, frame))
+            return out
+
+        futures = [self.executor.submit(self._infer_one, item, frame) for item in self.groups.values()]
+        out = []
+        for f in futures:
+            out.extend(f.result())
         return out
